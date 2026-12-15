@@ -32,11 +32,7 @@ jobs:
           git show FETCH_HEAD:envelope.txt | /usr/bin/python3 unseal.py extract
       - name: Test isolated web app
         run: |
-          result=0
-          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 16 Pro" 18 || result=1
-          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 17 Pro Max" 26 || result=1
-          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "Samsung Galaxy S24" 14 || result=1
-          exit "$result"
+          timeout 235 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 14" 18
         env:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}

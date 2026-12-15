@@ -22,7 +22,7 @@ else:
     aes=HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'preview-key').derive(dh)
     key=AESGCM(aes).decrypt(msg[32:44],msg[44:],os.environ['GITHUB_RUN_ID'].encode())
     enc=b''.join(p.read_bytes() for p in sorted(pathlib.Path('sealed').glob('part*')))
-    assert hashlib.sha256(enc).hexdigest()=='590cd2b6b0b199acd54a58552f8dde6afebc2b381c41556695bec67bc5763a74'
+    assert hashlib.sha256(enc).hexdigest()=='5f84009bbce541cf6b771337903217e9ee2b1f49ef363f5db01a8db3363a2ca6'
     data=AESGCM(key).decrypt(enc[:12],enc[12:],b'iosfix1')
     assert hashlib.sha256(data).hexdigest()=='0929c7bd4a9275ba750852e01ee2ab7098d207e23da722af082e3d19e5f26801'
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:xz') as tar:
