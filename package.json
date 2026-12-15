@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "browserstack-local": "1.5.17",
+    "selenium-webdriver": "4.34.0"
+  }
+}
