@@ -1,4 +1,4 @@
-"""Single real-device session. Public pages only. No form submission or login."""
+"""Real-device navigation matrix. Public pages only. No form submission or login."""
 import base64
 import http.client
 import json
@@ -24,7 +24,7 @@ def command(method, path, payload=None):
         conn.close()
 
 
-def check(session):
+def check(session, device):
     def post(endpoint, data):
         return command('POST', session + endpoint, data)
 
@@ -48,17 +48,28 @@ def check(session):
 
     def layout(label):
         data = script('return [location.origin, innerWidth, document.documentElement.scrollWidth, navigator.userAgent.includes("iPhone")]')
-        if data[0] != ORIGIN or not data[3] or data[2] > data[1] + 1:
+        if data[0] != ORIGIN or data[3] != device.startswith('iPhone') or data[2] > data[1] + 1:
             raise RuntimeError('Unexpected browser or horizontal overflow')
-        print('PASS', label)
+        print('PASS',device,label, 'width',data[1], 'scroll',data[2],flush=True)
 
     post('/url', {'url': ORIGIN + '/'})
     visible('oidc-sign-in')
     visible('oidc-sign-up')
     layout('Accesso')
+    caps = script("""return [!!navigator.locks, !!navigator.serviceWorker, !!window.BroadcastChannel,
+      !!navigator.mediaDevices, !!document.querySelector('link[rel="manifest"]'),
+      Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd || 0)]""")
+    print('QA:', device, 'locks worker channel media manifest DCL(ms)', caps, flush=True)
     click('forgot-password')
     visible('recovery-email')
     layout('Recupero')
+    click('recovery-email')
+    post(visible('recovery-email') + '/value', {'text':'qa@example.invalid','value':list('qa@example.invalid')})
+    if not script("""return document.querySelector('[data-testid="recovery-email"]').value === 'qa@example.invalid'"""):
+        raise RuntimeError('Input not preserved')
+    layout('Input')
+    print('QA:',device,'keyboard viewport',script("return [innerHeight,Math.round(visualViewport.height)]"),flush=True)
+    script("document.activeElement.blur();")
     click('recovery-back')
     visible('oidc-sign-in')
     layout('Ritorno')
@@ -67,9 +78,9 @@ def check(session):
     layout('Ricarica')
 
 
-def main():
-    caps = {'browserName': 'Safari', 'bstack:options': {
-        'deviceName': 'iPhone 14', 'osVersion': '18', 'realMobile': 'true',
+def run(device,version,browser):
+    caps = {'browserName': browser, 'bstack:options': {
+        'deviceName': device, 'osVersion': version, 'realMobile': 'true',
         'projectName': 'Myrava public', 'buildName': 'Safari ' + os.environ.get('GITHUB_RUN_ID', 'manual'),
         'sessionName': 'Public navigation', 'video': True, 'networkLogs': False}}
     response = command('POST', '', {'capabilities': {'alwaysMatch': caps, 'firstMatch': [{}]}})
@@ -79,7 +90,7 @@ def main():
     session = '/' + sid
     passed = False
     try:
-        check(session)
+        check(session,device)
         passed = True
     finally:
         try:
@@ -91,9 +102,14 @@ def main():
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except RuntimeError as error:
-        raise SystemExit(str(error)) from None
-    except Exception as error:
-        raise SystemExit('WebDriver failure: ' + type(error).__name__) from None
+    failed = []
+    for device, version, browser in [('iPhone SE 2022','16','Safari'), ('iPhone 16 Pro','18','Safari'),
+                                      ('iPhone 17 Pro Max','26','Safari'), ('Samsung Galaxy S24','14','Chrome')]:
+        try:
+            print('QA: requesting',device,version,browser,flush=True)
+            run(device,version,browser)
+        except Exception as error:
+            failed.append(device)
+            print('QA: FAIL',device,str(error) if type(error) == RuntimeError else type(error).__name__,flush=True)
+    if failed:
+        raise SystemExit('Failed devices: '+', '.join(failed))

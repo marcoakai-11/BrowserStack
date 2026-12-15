@@ -35,12 +35,12 @@ jobs:
     needs: setup
     if: needs.setup.outputs.ready == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/ios/run-'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Public Safari navigation on iPhone 14
+      - name: Public mobile navigation and keyboard
         run: python3 safari.py
         env:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
