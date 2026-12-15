@@ -29,67 +29,6 @@ function serve(dist) {
   const types = {'.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.woff2':'font/woff2',
     '.html':'text/html','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'};
   return createServer(tls, (req,res) => {
-    if(/^\/step-(ready|overflow|resume|restored|timeout|profile|diary|hidden)$/.test(req.url)&&req.method==='POST'){
-      console.log('QA:',req.url);
-      if(!global.steps)global.steps=new Set();
-      global.steps.add(req.url);
-      res.writeHead(204);return res.end();
-    }
-    if(req.url==='/home-launch-test.js'){
-      res.setHeader('Content-Type','text/javascript');return res.end(`
-       if(navigator.standalone || matchMedia('(display-mode: standalone)').matches){
-    const d = new Date(), day = [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
-    localStorage.setItem('myrava.device.v1.guest:nc.profile',JSON.stringify({
-      sex:'female', yearOfBirth:1990,dateOfBirth:'1990-01-01',heightCm:170,weightKg:65,initialWeightKg:65,
-      goalWeightKg:65,activity:'moderate',diet:'balanced',language:'it',units:'metric',countryCode:'CH',createdAt:day,usageMode:'solo'}));
-    localStorage.setItem('myrava.device.v1.guest:nc.foods',JSON.stringify([{id:'apple',name:'Mela test',grams:150,
-      calories:80,protein:1,carbs:18,fat:0.5,date:day,createdAt:day,meal:'breakfast',status:'consumed'}]));
-
-        const mark=name=>fetch('/step-'+name,{method:'POST'});
-        const wait=ms=>new Promise(r=>setTimeout(r,ms));
-        const target=id=>document.querySelector('[data-testid="'+id+'"]');
-        const until=async id=>{
-          for(let i=0;i<80;i++){
-            if(target(id)?.getClientRects().length){
-              await wait(450);
-              if(document.documentElement.scrollWidth>1+innerWidth)throw Error('overflow');
-              return target(id);
-            }
-            await wait(200);
-          }
-          throw Error('timeout');
-        };
-        (async()=>{
-          await until('today-energy-value');
-          await wait(650);
-          const notice=target('local-data-notice');
-          if(notice)Array.from(notice.querySelectorAll('*')).find(n=>n.innerText==='Ho capito')?.click();
-          await wait(700);
-          await mark('ready');
-          (await until('today-week-'+day)).click();
-          await until('diary-food-apple');
-          await mark('diary');
-          (await until('tab-profile')).click();
-          await until('row-language');
-          await mark('profile');
-          let hidden=false;
-          document.addEventListener('visibilitychange',async()=>{
-            if(document.hidden){hidden=true;mark('hidden')}
-            else if(hidden){
-              await mark('resume');
-              await until('row-language');
-              (await until('tab-diary')).click();
-              await until('diary-food-apple');
-              await mark('restored');
-            }
-          });
-        })().catch(e=>mark(e.message==='overflow'?'overflow':'timeout'));
-       }`);
-    }
-    if(req.url==='/standalone-launched'||req.url==='/standalone-mounted'){
-      if(req.method==='POST'){console.log('QA:',req.url);if(req.url==='/standalone-mounted')global.mounted=true}
-      res.writeHead(204);return res.end();
-    }
     res.setHeader('Content-Security-Policy', policy);
     res.setHeader('Cache-Control','no-store');
     const url = new URL(req.url, origin);
@@ -100,7 +39,6 @@ function serve(dist) {
     const file = files.get(decodeURI(url.pathname)) || (req.headers.accept?.includes('text/html') ? files.get('/index.html') : null);
     if (!file) { res.writeHead(404); return res.end(); }
     res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
-    if (file.endsWith('/index.html'))return res.end(fs.readFileSync(file,'utf8').replace('</head>','<script src="/home-launch-test.js"></script></head>'));
     if (file.endsWith('.js') && req.headers['accept-encoding']?.includes('gzip')) {
       res.setHeader('Content-Encoding','gzip');
       fs.createReadStream(file).pipe(require('node:zlib').createGzip()).pipe(res);
@@ -141,7 +79,36 @@ async function exercise(ui, url) {
   await ui.acknowledge();
   await ui.hidden('local-data-notice');
   await capture('01-oggi');
-  await ui.device('home');
+  const days = await run(`return Array.from(document.querySelectorAll('[data-testid^="today-week-"]'), el=>({
+    date: el.dataset.testid.slice(11), top: el.getBoundingClientRect().top }))`);
+  assert.equal(days.length,7);
+  assert.ok(days.some(d=>d.date===today));
+  assert.ok(Math.max(...days.map(x=>x.top))-Math.min(...days.map(x=>x.top))<2, 'week wrapped');
+  const date = days.find(d=>d.date!==today).date;
+  const method = async name => {
+    const id='addfood-tab-'+name;
+    if (!await run("return !!document.querySelector('[data-testid=\""+id+"\"]')?.getClientRects().length")) await click('addfood-method-toggle');
+    await click(id);
+  };
+  await click('today-week-'+date);
+  await wait('diary-scroll');
+  await capture('02-diario');
+  await click('diary-add-lunch');
+  await wait('addfood-target-date');
+  assert.ok(await run(`return document.querySelector('[data-testid="addfood-target-date"]').textContent.includes('${date}')`));
+  await method('manual');
+  await wait('manual-name');
+  await run(`document.querySelector('[data-testid="manual-name"]').scrollIntoView({block:'center'})`);
+  await new Promise(r=>setTimeout(r,600));
+  await ui.device('keyboard');
+  const metric=await run(`const el=document.querySelector('[data-testid="manual-name"]'),r=el.getBoundingClientRect();
+    return [innerHeight, visualViewport.height,visualViewport.offsetTop,r.top,r.bottom,el.value.toLowerCase()==='qa',document.activeElement===el, r.top>=0 && r.bottom<=visualViewport.height];`);
+  console.log("QA: after keyboard",JSON.stringify(metric));
+  assert.equal(metric[5],true,'typing');
+  assert.equal(metric[6],true,'focus');
+  assert.equal(metric[7],true,'field within visible area');
+  console.log("PASS native keyboard, typed and field visible");
+  await run('document.activeElement.blur()');
 
 }
 function selenium(driver) {
@@ -159,52 +126,46 @@ function selenium(driver) {
         return res.ok?payload.value:res.status;
       }
       const current=await call('context');
-      assert.ok(typeof current==='string' && current!=='NATIVE_APP','Missing web context');
-      const native=await call('context',{name:'NATIVE_APP'});
-      console.log('QA: switch to native',typeof native==='number'?native:'requested');
+      assert.ok(typeof current==='string' && current!=='NATIVE_APP');
+      await call('context',{name:'NATIVE_APP'});
       assert.equal(await call('context'),'NATIVE_APP');
-      async function tap(labels,kind='XCUIElementTypeButton'){
-        const value=(kind?'type == "'+kind+'" AND ':'')+'visible == 1 AND ('+labels.map(l=>'label == "'+l+'" OR name == "'+l+'"').join(' OR ')+')';
-        for(let i=0;i<4;i++){
-          const entries=await call('elements',{using:'-ios predicate string',value});
-          if(Array.isArray(entries)&&entries.length===1){
-            const target=entries[0].ELEMENT || entries[0]['element-6066-11e4-a52e-4f735466cecf'];
-            if(!target)throw Error('No control');
-            await call('element/'+encodeURIComponent(target)+'/click',{});
-            await driver.sleep(1500);
-            console.log('QA: tapped',labels[0]);return true;
-          }
-          await driver.sleep(650);
-        }
-        console.log('QA: missing',labels[0]);return false;
+      async function get(query){
+        const items=await call('elements',{using:'-ios predicate string',value:query+' AND visible == 1'});
+        console.log('QA: native',query,Array.isArray(items)?items.length:items);
+        return Array.isArray(items)?items.map(e=>e.ELEMENT||e['element-6066-11e4-a52e-4f735466cecf']):[];
       }
+      const tap=async el=>call('element/'+encodeURIComponent(el)+'/click',{});
+      const rect=async el=>call('element/'+encodeURIComponent(el)+'/rect');
       try{
-        assert.ok(await tap(['Share','Condividi']),'Safari Share unavailable');
-        const add=['Add to Home Screen','Aggiungi alla schermata Home','Aggiungi a Home'];
-        if(!await tap(add,'')){
-          const size=await call('window/rect');
-          if(size.width && size.height){
-            const x=Math.floor(size.width/2),y=Math.floor(size.height*.78),end=Math.floor(size.height*.29);
-            await call('actions',{actions:[{type:'pointer',id:'finger1',parameters:{pointerType:'touch'},actions:[
-              {type:'pointerMove',duration:0,x,y},{type:'pointerDown',button:0},{type:'pause',duration:200},
-              {type:'pointerMove',duration:560,x,y:end},{type:'pointerUp',button:0}]}]});
-            await driver.sleep(950);
-          }
-          assert.ok(await tap(add,''),'Add to Home Screen unavailable');
+        const fields=await get('type == "XCUIElementTypeTextField"');
+        const inputs=[];
+        for(const f of fields){
+          const r=await rect(f);
+          console.log('QA: field bounds',r.x,r.y,r.width,r.height);
+          if(r.y>85 && r.y<725)inputs.push({f,r});
         }
-        assert.ok(await tap(['Add','Aggiungi']),'No add button');
-        await driver.sleep(2000);
-        assert.ok(await tap(['Myrava','MYRAVA'],'XCUIElementTypeIcon'),'No Myrava icon');
-        async function check(step){
-          for(let i=0;i<35 && !global.steps?.has('/step-'+step);i++)await driver.sleep(1000);
-          assert.ok(global.steps?.has('/step-'+step),'Missing '+step);
+        inputs.sort((a,b)=>a.r.y-b.r.y);
+        assert.ok(inputs.length,'No text inputs in web view');
+        await tap(inputs[0].f);
+        await driver.sleep(1200);
+        const keyboards=await get('type == "XCUIElementTypeKeyboard"');
+        console.log('QA: keyboard shown',await call('appium/device/is_keyboard_shown'));
+        assert.ok(keyboards.length>0,'No iOS keyboard');
+        const kb=await rect(keyboards[0]);
+        const screen=async()=>Buffer.from(await call('screenshot'),'base64');
+        const before=await screen();
+        for(const key of ['q','a']){
+          const keys=await get('type == "XCUIElementTypeKey" AND (label == "'+key+'" OR label == "'+key.toUpperCase()+'")');
+          assert.equal(keys.length,1,'Keyboard letter unavailable');
+          await tap(keys[0]);
         }
-        await check('profile');
-        await driver.sleep(700);
-        await call('appium/device/lock',{seconds:3});
-        await check('restored');
-        console.log('PASS standalone Home, Today, diary, profile, lock and return to diary');
-      } finally {await call('context',{name:current}).catch(()=>{})}
+        await driver.sleep(650);
+        const after=await rect(inputs[0].f);
+        console.log('QA: input and keyboard',after.y,after.height,kb.y,kb.height);
+        const ink=addedInk(before,await screen(),after);
+        assert.ok(ink>=65,'Typed text not visible at iOS field location');
+        assert.ok(after.y+after.height<=kb.y && after.y>=0,'Field covered');
+      } finally {await call('context',{name:current})}
     },
     screen:()=>driver.takeScreenshot(),
     permission:async()=>{
@@ -231,6 +192,40 @@ function selenium(driver) {
     snap: async label => fs.writeFileSync(path.join(output,label+'.png'),await driver.takeScreenshot(),'base64')
   };
 }
+function gray(buf){
+  const width=buf.readUInt32BE(16),height=buf.readUInt32BE(20),channels=buf[25]===6?4:3;
+  assert.ok(buf[24]===8&&[2,6].includes(buf[25]));
+  const chunks=[];
+  for(let o=8;o<buf.length;){
+    const len=buf.readUInt32BE(o);if(buf.toString('ascii',o+4,o+8)==='IDAT')chunks.push(buf.subarray(o+8,o+8+len));
+    o+=len+12;
+  }
+  const raw=require('node:zlib').inflateSync(Buffer.concat(chunks));
+  const row=width*channels, data=Buffer.alloc(row*height), out=Buffer.alloc(width*height);
+  for(let y=0;y<height;y++){
+    const mode=raw[(row+1)*y];
+    for(let x=0;x<row;x++){
+      const n=y*row+x,l=x>=channels?data[n-channels]:0,u=y?data[n-row]:0,lu=y&&x>=channels?data[n-row-channels]:0;
+      const p=l+u-lu,a=Math.abs(p-l),b=Math.abs(p-u),c=Math.abs(p-lu);
+      const base=mode===0?0:mode===1?l:mode===2?u:mode===3?Math.floor((l+u)/2):a<=b&&a<=c?l:b<=c?u:lu;
+      data[n]=(raw[n+y+1]+base)&255;
+      if(x%channels===1)out[y*width+Math.floor(x/channels)]=data[n];
+    }
+  }
+  return {width,height,out};
+}
+function addedInk(before,after,field){
+  const {width,height,out}=gray(before),next=gray(after),scale=width/390;
+  assert.equal(next.width,width);assert.equal(next.height,height);
+  let added=0;
+  for(let y=Math.ceil((field.y+5)*scale);y<(field.y+field.height-5)*scale;y++)
+    for(let x=Math.ceil((field.x+5)*scale);x<(field.x+75)*scale;x++){
+      if(out[width*y+x]>165&&next.out[width*y+x]<130)added++;
+    }
+  console.log('QA: typed text dark pixels',added);
+  return added;
+}
+
 async function main() {
   const userName = process.env.BROWSERSTACK_USERNAME, accessKey = process.env.BROWSERSTACK_ACCESS_KEY;
   if(!userName || !accessKey) throw Error('Missing Actions secrets');
@@ -250,7 +245,7 @@ async function main() {
       browserName:android?'Chrome':'Safari',acceptInsecureCerts:true,
       'bstack:options':{userName,accessKey,deviceName:process.argv[3],osVersion:process.argv[4],realMobile:'true',
         projectName:'Myrava QA',buildName:'iosfix1-'+process.env.GITHUB_RUN_ID,
-        sessionName:'Standalone iOS navigation and lock',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
+        sessionName:'Native keyboard and field visibility',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
     }).build();
     const caps = await driver.getCapabilities();
     const browser = caps.get('browserName'), platform = caps.get('platformName');
