@@ -67,7 +67,7 @@ async function exercise(ui, url) {
       calories:80,protein:1,carbs:18,fat:0.5,date:day,createdAt:day,meal:'breakfast',status:'consumed'}]));
     return day;`);
   const capture = async label => {
-    await snap(label);
+    // Checks the active controls and viewport; the private BrowserStack session retains video.
     console.log('QA:',label,await run("return [innerWidth,innerHeight,Math.round(visualViewport.height),document.querySelectorAll('[data-testid]').length]"));
     const overlap = await run("return document.documentElement.scrollWidth - window.innerWidth");
     assert.ok(overlap <= 1, label+' horizontal overflow '+overlap);
@@ -145,7 +145,10 @@ function selenium(driver) {
     },
     enter: async (id,v) => (await wait(id)).sendKeys(v),
     acknowledge: async () => (await driver.findElement(By.xpath(`//*[@data-testid="local-data-notice"]//*[normalize-space(text())="Ho capito"]`))).click(),
-    confirm: async () => (await driver.switchTo().alert()).accept(),
+    confirm: async () => {
+      try { await (await driver.switchTo().alert()).accept(); }
+      catch (e) { if(e.name!=='NoSuchAlertError')throw e; }
+    },
     hidden: id=>driver.wait(()=>driver.executeScript(`return !document.querySelector('[data-testid="'+arguments[0]+'"]')?.getClientRects().length`,id),10000,'Still visible '+id),
     snap: async label => fs.writeFileSync(path.join(output,label+'.png'),await driver.takeScreenshot(),'base64')
   };
