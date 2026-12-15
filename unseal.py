@@ -22,10 +22,10 @@ else:
     aes=HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'preview-key').derive(dh)
     key=AESGCM(aes).decrypt(msg[32:44],msg[44:],os.environ['GITHUB_RUN_ID'].encode())
     enc=b''.join(p.read_bytes() for p in sorted(pathlib.Path('sealed').glob('part*')))
-    assert hashlib.sha256(enc).hexdigest()=='57cb8cbf3ddf4644f7169a23713b1714a7d466110874f7f83792958a009ebe86'
-    data=AESGCM(key).decrypt(enc[:12],enc[12:],b'fac5a13')
-    assert hashlib.sha256(data).hexdigest()=='c8c094821e74649b384663c73e93674f8d6e742b7543dd53dc941cddc64ed271'
+    assert hashlib.sha256(enc).hexdigest()=='590cd2b6b0b199acd54a58552f8dde6afebc2b381c41556695bec67bc5763a74'
+    data=AESGCM(key).decrypt(enc[:12],enc[12:],b'iosfix1')
+    assert hashlib.sha256(data).hexdigest()=='0929c7bd4a9275ba750852e01ee2ab7098d207e23da722af082e3d19e5f26801'
     with tarfile.open(fileobj=io.BytesIO(data),mode='r:xz') as tar:
         assert all(t.isfile() for t in tar)
         tar.extractall(tmp/'fixture',filter='data')
-    print('QA: verified static preview fac5a13')
+    print('QA: verified static preview iosfix1')

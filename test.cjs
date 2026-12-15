@@ -53,8 +53,7 @@ async function exercise(ui, url) {
   console.log('QA: iOS',await run("return navigator.userAgent.match(/OS [0-9_]+/)?.[0]"));
   if (!await run("return document.title==='MYRAVA QA'")) {
     console.log("QA: unexpected page title, cert, connection",await run("return [document.title.slice(0,50),/certificate|private|secure/i.test(document.body.innerText),/connect|reached/i.test(document.body.innerText)]"));
-    url='http://bs-local.com:8000';
-    await goto(url+'/qa-start');
+    throw Error('Local TLS unavailable');
   }
   console.log('QA: secure fixture, web locks',await run("return [document.title==='MYRAVA QA',isSecureContext,!!navigator.locks]"));
 
@@ -106,6 +105,7 @@ async function exercise(ui, url) {
   assert.equal(await run(`return document.querySelector('[data-testid="manual-name"]').value`),'Prova iPhone');
   await click('addfood-close');
   await ui.confirm();
+  await new Promise(r=>setTimeout(r,750));
   await ui.hidden('addfood-close');
   await click('tab-today');
   await wait('today-week');
@@ -132,24 +132,21 @@ async function exercise(ui, url) {
 }
 function selenium(driver) {
   const by = id => By.css('[data-testid="'+id+'"]');
-  const visible = async id => {
-    const nodes = await driver.findElements(by(id));
-    for (const el of nodes) if(await el.isDisplayed()) return el;
-    return false;
-  };
+  const visible = async id => driver.executeScript(`const el=document.querySelector('[data-testid="'+arguments[0]+'"]');return el && el.getClientRects().length ? el : false`,id);
   const wait = id => driver.wait(()=>visible(id),22000,'Not visible '+id);
   return {
     wait, goto: u=>driver.get(u), run: s=>driver.executeScript(s),
     click: async id => {
+      console.log('QA: tap',id);
       const el=await wait(id);
       await driver.executeScript('arguments[0].scrollIntoView({block:"center",inline:"nearest"})',el);
       await driver.sleep(220);
-      await el.click();
+      await (await wait(id)).click();
     },
     enter: async (id,v) => (await wait(id)).sendKeys(v),
     acknowledge: async () => (await driver.findElement(By.xpath(`//*[@data-testid="local-data-notice"]//*[normalize-space(text())="Ho capito"]`))).click(),
     confirm: async () => (await driver.switchTo().alert()).accept(),
-    hidden: id=>driver.wait(async()=>!await visible(id),10000,'Still visible '+id),
+    hidden: id=>driver.wait(()=>driver.executeScript(`return !document.querySelector('[data-testid="'+arguments[0]+'"]')?.getClientRects().length`,id),10000,'Still visible '+id),
     snap: async label => fs.writeFileSync(path.join(output,label+'.png'),await driver.takeScreenshot(),'base64')
   };
 }
@@ -158,19 +155,19 @@ async function main() {
   if(!userName || !accessKey) throw Error('Missing Actions secrets');
   fs.mkdirSync(output,{recursive:true});
   const server = serve(path.resolve(process.argv[2]));
-  const plain = require('node:http').createServer(server.listeners('request')[0]);
+
   const tunnel = new Local(), localIdentifier = randomUUID();
   let driver, connected = false;
   try {
     await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
-    await new Promise((resolve,reject)=>plain.once('error',reject).listen(8000,'127.0.0.1',resolve));
+
     console.log('QA: starting tunnel');
     await new Promise((resolve,reject)=>tunnel.start({key:accessKey,localIdentifier,onlyAutomate:true,forceLocal:true},e=>e?reject(e):resolve()));
     connected = true; console.log('QA: connected');
     driver = await new Builder().usingServer('https://hub-cloud.browserstack.com/wd/hub').withCapabilities({
       browserName:'Safari',acceptInsecureCerts:true,
-      'bstack:options':{userName,accessKey,deviceName:'iPhone 14',osVersion:'18',realMobile:'true',
-        projectName:'Myrava QA',buildName:'fac5a13-'+process.env.GITHUB_RUN_ID,
+      'bstack:options':{userName,accessKey,deviceName:process.argv[3],osVersion:process.argv[4],realMobile:'true',
+        projectName:'Myrava QA',buildName:'iosfix1-'+process.env.GITHUB_RUN_ID,
         sessionName:'Local preview - diary and navigation',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
     }).build();
     const caps = await driver.getCapabilities();
@@ -189,7 +186,7 @@ async function main() {
   } finally {
     if(driver) await driver.quit().catch(()=>{});
     if(connected) await new Promise(resolve=>tunnel.stop(resolve));
-    server.close();plain.close();
+    server.close();
   }
 }
 module.exports={serve,exercise};
