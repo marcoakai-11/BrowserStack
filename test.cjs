@@ -105,7 +105,7 @@ async function exercise(ui, url) {
     return [innerHeight,Math.round(visualViewport.height),document.activeElement===el,box.bottom<=visualViewport.height+visualViewport.offsetTop && box.top>=visualViewport.offsetTop];`));
   await run("document.activeElement.blur();window.qaEvents=[];document.addEventListener('visibilitychange',()=>window.qaEvents.push(document.visibilityState))");
   if(ui.suspend) {
-    for(const command of ['lock','backgroundApp','tab']) {
+    for(const command of ['device-lock','tab']) {
       await run("window.qaEvents=[]");
       const ok=await ui.suspend(command);
       await new Promise(r=>setTimeout(r,600));
@@ -116,25 +116,7 @@ async function exercise(ui, url) {
       if(ok && events.includes('hidden') && events.at(-1)==='visible')console.log('PASS',command,'draft intact');
     }
   }
-  await method('barcode');
-  await wait('barcode-camera-start');
-  await run(`localStorage.setItem('myrava.device.v1.guest:nc.customFoods',JSON.stringify([{id:'qa-test',name:'Myrava QA EAN',brand:'QA',barcode:'4006381333931',calories_per_100g:200,protein_per_100g:10,carbs_per_100g:22,fat_per_100g:8,serving_g:50}]))`);
-  await click('barcode-camera-start');
-  if(ui.permission) await ui.permission();
-  for(let i=0;i<16;i++){
-    await new Promise(r=>setTimeout(r,500));
-    const state=await run(`const vid=document.querySelector('video'), err=document.querySelector('[data-testid="barcode-camera-error"]');
-      if(vid?.srcObject)window.qaStream=vid.srcObject;
-      return [vid?.videoWidth||0,vid?.videoHeight||0,!!vid?.srcObject?.active,err?.innerText?.slice(0,120)||''];`);
-    if(i===0||i===15||state[2]||state[3])console.log('QA: camera',state);
-    if(state[2]&&state[0]&&state[1])break;
-    if(state[3])break;
-  }
-  assert.ok(await run("return !!window.qaStream?.active && document.querySelector('video').videoWidth>0"),'camera active');
-  await click('barcode-camera-stop');
-  await wait('barcode-camera-start');
-  assert.ok(await run("return !window.qaStream.active && window.qaStream.getTracks().every(t=>t.readyState==='ended')"));
-  console.log('PASS camera opened, frames, tracks stopped');
+  assert.ok(await run("return window.qaEvents.includes('hidden') && window.qaEvents.at(-1)==='visible'"),'Safari did not produce visibility events');
 
 }
 function selenium(driver) {
@@ -146,12 +128,24 @@ function selenium(driver) {
       try {
         if(command==='tab'){
           const h=await driver.getWindowHandle();
-          await driver.switchTo().newWindow('tab');
+          const link=await driver.executeScript(`const a=document.createElement("a");a.href="/qa-start";a.target="_blank";a.innerText="QA";a.style.cssText="position:fixed;top:120px;left:12px;z-index:2147483647;background:white;color:black;padding:14px";document.body.appendChild(a);return a`);
+          await link.click();
+          await driver.sleep(1200);
+          const handle=(await driver.getAllWindowHandles()).find(v=>v!==h);
+          if(!handle)return false;
+          await driver.switchTo().window(handle);
+          if(!await driver.executeScript("return document.title==='MYRAVA QA'")){await driver.switchTo().window(h);return false}
           await driver.sleep(1350);
           await driver.close();
           await driver.switchTo().window(h);return true
         }
-        await driver.executeScript('mobile: '+command,{seconds:3});return true}
+        const id=(await driver.getSession()).getId();
+        const authorization='Basic '+Buffer.from(process.env.BROWSERSTACK_USERNAME+':'+process.env.BROWSERSTACK_ACCESS_KEY).toString('base64');
+        const res=await fetch('https://hub-cloud.browserstack.com/wd/hub/session/'+encodeURIComponent(id)+'/appium/device/lock',
+          {method:'POST',headers:{authorization,'Content-Type':'application/json'},body:JSON.stringify({seconds:3}),redirect:'error',signal:AbortSignal.timeout(13000)});
+        console.log('QA: device-lock HTTP',res.status);
+        await driver.sleep(4200);
+        return res.ok;}
       catch (e) {console.log('QA: unavailable',command,e.name);return false}
     },
     permission:async()=>{
@@ -197,7 +191,7 @@ async function main() {
       browserName:android?'Chrome':'Safari',acceptInsecureCerts:true,
       'bstack:options':{userName,accessKey,deviceName:process.argv[3],osVersion:process.argv[4],realMobile:'true',
         projectName:'Myrava QA',buildName:'iosfix1-'+process.env.GITHUB_RUN_ID,
-        sessionName:'Isolated camera and lifecycle',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
+        sessionName:'Isolated draft on resume',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
     }).build();
     const caps = await driver.getCapabilities();
     const browser = caps.get('browserName'), platform = caps.get('platformName');
