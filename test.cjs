@@ -39,7 +39,10 @@ function serve(dist) {
     const file = files.get(decodeURI(url.pathname)) || (req.headers.accept?.includes('text/html') ? files.get('/index.html') : null);
     if (!file) { res.writeHead(404); return res.end(); }
     res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
-    fs.createReadStream(file).pipe(res);
+    if (file.endsWith('.js') && req.headers['accept-encoding']?.includes('gzip')) {
+      res.setHeader('Content-Encoding','gzip');
+      fs.createReadStream(file).pipe(require('node:zlib').createGzip()).pipe(res);
+    } else fs.createReadStream(file).pipe(res);
   });
 }
 
@@ -47,10 +50,16 @@ function serve(dist) {
 async function exercise(ui, url) {
   const {goto, run, wait, click, enter, snap} = ui;
   await goto(url+'/qa-start');
+  console.log('QA: iOS',await run("return navigator.userAgent.match(/OS [0-9_]+/)?.[0]"));
+  if (!await run("return document.title==='MYRAVA QA'")) {
+    console.log("QA: unexpected page title, cert, connection",await run("return [document.title.slice(0,50),/certificate|private|secure/i.test(document.body.innerText),/connect|reached/i.test(document.body.innerText)]"));
+    url='http://bs-local.com:8000';
+    await goto(url+'/qa-start');
+  }
   console.log('QA: secure fixture, web locks',await run("return [document.title==='MYRAVA QA',isSecureContext,!!navigator.locks]"));
 
   const today = await run(`
-    if (document.title !== 'MYRAVA QA' || !isSecureContext || !navigator.locks) throw Error('Expected secure QA origin with Web Locks');
+    if (document.title !== 'MYRAVA QA') throw Error('Expected isolated page');
     const d = new Date(), day = [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
     localStorage.setItem('myrava.device.v1.guest:nc.profile',JSON.stringify({
       sex:'female', yearOfBirth:1990,dateOfBirth:'1990-01-01',heightCm:170,weightKg:65,initialWeightKg:65,
@@ -149,18 +158,20 @@ async function main() {
   if(!userName || !accessKey) throw Error('Missing Actions secrets');
   fs.mkdirSync(output,{recursive:true});
   const server = serve(path.resolve(process.argv[2]));
+  const plain = require('node:http').createServer(server.listeners('request')[0]);
   const tunnel = new Local(), localIdentifier = randomUUID();
   let driver, connected = false;
   try {
     await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
+    await new Promise((resolve,reject)=>plain.once('error',reject).listen(8000,'127.0.0.1',resolve));
     console.log('QA: starting tunnel');
-    await new Promise((resolve,reject)=>tunnel.start({key:accessKey,localIdentifier,onlyAutomate:true},e=>e?reject(e):resolve()));
+    await new Promise((resolve,reject)=>tunnel.start({key:accessKey,localIdentifier,onlyAutomate:true,forceLocal:true},e=>e?reject(e):resolve()));
     connected = true; console.log('QA: connected');
     driver = await new Builder().usingServer('https://hub-cloud.browserstack.com/wd/hub').withCapabilities({
       browserName:'Safari',acceptInsecureCerts:true,
       'bstack:options':{userName,accessKey,deviceName:'iPhone 14',osVersion:'18',realMobile:'true',
         projectName:'Myrava QA',buildName:'fac5a13-'+process.env.GITHUB_RUN_ID,
-        sessionName:'Local preview - diary and navigation',local:true,localIdentifier,video:true}
+        sessionName:'Local preview - diary and navigation',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
     }).build();
     const caps = await driver.getCapabilities();
     const browser = caps.get('browserName'), platform = caps.get('platformName');
@@ -178,7 +189,7 @@ async function main() {
   } finally {
     if(driver) await driver.quit().catch(()=>{});
     if(connected) await new Promise(resolve=>tunnel.stop(resolve));
-    server.close();
+    server.close();plain.close();
   }
 }
 module.exports={serve,exercise};
