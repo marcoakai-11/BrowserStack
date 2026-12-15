@@ -50,7 +50,7 @@ function serve(dist) {
 async function exercise(ui, url) {
   const {goto, run, wait, click, enter, snap} = ui;
   await goto(url+'/qa-start');
-  console.log('QA: iOS',await run("return navigator.userAgent.match(/OS [0-9_]+/)?.[0]"));
+  console.log('QA: OS',await run("return navigator.userAgent.match(/(?:OS|Android) [0-9_]+/)?.[0]"));
   if (!await run("return document.title==='MYRAVA QA'")) {
     console.log("QA: unexpected page title, cert, connection",await run("return [document.title.slice(0,50),/certificate|private|secure/i.test(document.body.innerText),/connect|reached/i.test(document.body.innerText)]"));
     throw Error('Local TLS unavailable');
@@ -160,6 +160,7 @@ async function main() {
   const server = serve(path.resolve(process.argv[2]));
 
   const tunnel = new Local(), localIdentifier = randomUUID();
+  const android=process.argv[3]==='Samsung Galaxy S24';
   let driver, connected = false;
   try {
     await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
@@ -168,7 +169,7 @@ async function main() {
     await new Promise((resolve,reject)=>tunnel.start({key:accessKey,localIdentifier,onlyAutomate:true,forceLocal:true},e=>e?reject(e):resolve()));
     connected = true; console.log('QA: connected');
     driver = await new Builder().usingServer('https://hub-cloud.browserstack.com/wd/hub').withCapabilities({
-      browserName:'Safari',acceptInsecureCerts:true,
+      browserName:android?'Chrome':'Safari',acceptInsecureCerts:true,
       'bstack:options':{userName,accessKey,deviceName:process.argv[3],osVersion:process.argv[4],realMobile:'true',
         projectName:'Myrava QA',buildName:'iosfix1-'+process.env.GITHUB_RUN_ID,
         sessionName:'Local preview - diary and navigation',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
@@ -176,8 +177,8 @@ async function main() {
     const caps = await driver.getCapabilities();
     const browser = caps.get('browserName'), platform = caps.get('platformName');
     console.log('Session',browser,platform,caps.get('deviceName'),caps.get('platformVersion'));
-    assert.match(browser,/safari/i);
-    assert.ok(await driver.executeScript("return navigator.userAgent.includes('iPhone')"));
+    assert.match(browser,android?/chrome/i:/safari/i);
+    assert.ok(await driver.executeScript("return navigator.userAgent.includes(arguments[0])",android?'Android':'iPhone'));
     await exercise(selenium(driver),origin);
     await driver.executeScript('browserstack_executor: '+JSON.stringify({action:'setSessionStatus',arguments:{status:'passed',reason:'Navigation checks passed'}}));
   } catch(e) {

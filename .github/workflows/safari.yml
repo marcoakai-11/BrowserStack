@@ -10,7 +10,7 @@ concurrency:
 jobs:
   iphone:
     if: github.run_attempt == 1
-    timeout-minutes: 16
+    timeout-minutes: 19
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -33,8 +33,9 @@ jobs:
       - name: Test isolated web app
         run: |
           result=0
-          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone SE 2022" 15 || result=1
-          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 14" 18 || result=1
+          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 16 Pro" 18 || result=1
+          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "iPhone 17 Pro Max" 26 || result=1
+          timeout 215 node test.cjs "$RUNNER_TEMP/fixture" "Samsung Galaxy S24" 14 || result=1
           exit "$result"
         env:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
