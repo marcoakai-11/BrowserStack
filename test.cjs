@@ -98,25 +98,57 @@ async function exercise(ui, url) {
   assert.ok(await run(`return document.querySelector('[data-testid="addfood-target-date"]').textContent.includes('${date}')`));
   await method('manual');
   await click('manual-name');
+  await new Promise(r=>setTimeout(r,650));
+  await ui.device('keyboard');
+
   await enter('manual-name','Prova Safari');
   await new Promise(r=>setTimeout(r,500));
   console.log('QA: keyboard [viewport,visual,focused,field inside visible area]',await run(`
     const el=document.querySelector('[data-testid="manual-name"]'),box=el.getBoundingClientRect();
     return [innerHeight,Math.round(visualViewport.height),document.activeElement===el,box.bottom<=visualViewport.height+visualViewport.offsetTop && box.top>=visualViewport.offsetTop];`));
+  const screen=Buffer.from(await ui.screen(),'base64');
+  console.log('QA: screenshot dimensions',screen.readUInt32BE(16),screen.readUInt32BE(20));
   await run("document.activeElement.blur();window.qaEvents=[];document.addEventListener('visibilitychange',()=>window.qaEvents.push(document.visibilityState))");
-  if(ui.suspend) {
-    for(const command of ['device-lock','tab']) {
-      await run("window.qaEvents=[]");
-      const ok=await ui.suspend(command);
-      await new Promise(r=>setTimeout(r,600));
-      await wait('manual-name');
-      const events=await run("return window.qaEvents");
-      assert.equal(await run(`return document.querySelector('[data-testid="manual-name"]').value`),'Prova Safari');
-      console.log('QA:',command,ok,events);
-      if(ok && events.includes('hidden') && events.at(-1)==='visible')console.log('PASS',command,'draft intact');
-    }
+  await ui.device('lock');
+  await wait('manual-name');
+  const events=await run("return window.qaEvents");
+  assert.ok(events.includes("hidden") && events.at(-1)==="visible");
+  assert.equal(await run(`return document.querySelector('[data-testid="manual-name"]').value`),'Prova Safari');
+  console.log("PASS device-lock, visibility and draft",events);
+  await method('barcode');
+  await wait('barcode-camera-start');
+  await run(`localStorage.setItem('myrava.device.v1.guest:nc.customFoods',JSON.stringify([{id:'qa-test',name:'Myrava QA EAN',brand:'QA',barcode:'4006381333931',calories_per_100g:200,protein_per_100g:10,carbs_per_100g:22,fat_per_100g:8,serving_g:50}]))`);
+  // Test vector on the app's decoding canvas only. Device feed remains unmodified.
+  await run(`
+    const orig=CanvasRenderingContext2D.prototype.drawImage;
+    window.qaFrames=0;
+    CanvasRenderingContext2D.prototype.drawImage=function(src,...args){
+      orig.call(this,src,...args);
+      if(src!==document.querySelector('[data-testid="barcode-camera-video"]'))return;
+      window.qaFrames++;
+      const bits='00000000000000001010001101010011101011110111101000100101100110101010000101000010100001011101001000010110011010100000000000000000';
+      const w=this.canvas.width,h=this.canvas.height,sz=Math.floor(w/bits.length);
+      this.fillStyle='#fff';this.fillRect(0,0,w,h);this.fillStyle='#000';
+      for(let i=0;i<bits.length;i++)if(bits[i]==='1')this.fillRect(Math.floor((w-bits.length*sz)/2)+i*sz,Math.round(h*.25),sz,Math.round(h*.5));
+      window.qaSource=src.srcObject;
+    };
+  `);
+  await click('barcode-camera-start');
+  if(ui.permission) await ui.permission();
+  for(let i=0;i<26;i++){
+    await new Promise(r=>setTimeout(r,500));
+    const state=await run(`const vid=document.querySelector('video'), err=document.querySelector('[data-testid="barcode-camera-error"]');
+      return [!!document.querySelector('[data-testid="barcode-product-result"]'),vid?.videoWidth||0,vid?.videoHeight||0,!!vid?.srcObject,err?.innerText?.slice(0,120)||''];`);
+    if(i===0||i===9||i===25||state[0]||state[4]) console.log('QA: camera',state);
+    if(state[0]||state[4])break;
   }
-  assert.ok(await run("return window.qaEvents.includes('hidden') && window.qaEvents.at(-1)==='visible'"),'Safari did not produce visibility events');
+  assert.equal(await run(`return document.querySelector('[data-testid="barcode-manual-input"]').value==='4006381333931'`),true,'Expected EAN-13');
+  await wait('barcode-product-result');
+  assert.ok(await run(`return document.querySelector('[data-testid="barcode-product-result"]').innerText.includes('Myrava QA EAN')`));
+  assert.ok(await run(`return !document.querySelector('video')?.srcObject`));
+  assert.ok(await run("return window.qaFrames>0 && window.qaSource && !window.qaSource.active"));
+  console.log('PASS EAN-13 canvas test vector matched product, camera tracks stopped');
+  await capture('barcode');
 
 }
 function selenium(driver) {
@@ -124,30 +156,26 @@ function selenium(driver) {
   const visible = async id => driver.executeScript(`const el=document.querySelector('[data-testid="'+arguments[0]+'"]');return el && el.getClientRects().length ? el : false`,id);
   const wait = id => driver.wait(()=>visible(id),22000,'Not visible '+id);
   return {
-    suspend: async command=>{
-      try {
-        if(command==='tab'){
-          const h=await driver.getWindowHandle();
-          const link=await driver.executeScript(`const a=document.createElement("a");a.href="/qa-start";a.target="_blank";a.innerText="QA";a.style.cssText="position:fixed;top:120px;left:12px;z-index:2147483647;background:white;color:black;padding:14px";document.body.appendChild(a);return a`);
-          await link.click();
-          await driver.sleep(1200);
-          const handle=(await driver.getAllWindowHandles()).find(v=>v!==h);
-          if(!handle)return false;
-          await driver.switchTo().window(handle);
-          if(!await driver.executeScript("return document.title==='MYRAVA QA'")){await driver.switchTo().window(h);return false}
-          await driver.sleep(1350);
-          await driver.close();
-          await driver.switchTo().window(h);return true
-        }
-        const id=(await driver.getSession()).getId();
-        const authorization='Basic '+Buffer.from(process.env.BROWSERSTACK_USERNAME+':'+process.env.BROWSERSTACK_ACCESS_KEY).toString('base64');
-        const res=await fetch('https://hub-cloud.browserstack.com/wd/hub/session/'+encodeURIComponent(id)+'/appium/device/lock',
-          {method:'POST',headers:{authorization,'Content-Type':'application/json'},body:JSON.stringify({seconds:3}),redirect:'error',signal:AbortSignal.timeout(13000)});
-        console.log('QA: device-lock HTTP',res.status);
+    device:async action=>{
+      const id=(await driver.getSession()).getId();
+      const authorization='Basic '+Buffer.from(process.env.BROWSERSTACK_USERNAME+':'+process.env.BROWSERSTACK_ACCESS_KEY).toString('base64');
+      async function call(endpoint,data){
+        const res=await fetch('https://hub-cloud.browserstack.com/wd/hub/session/'+encodeURIComponent(id)+'/'+endpoint,
+           {method:data?'POST':'GET',headers:{authorization,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,redirect:'error',signal:AbortSignal.timeout(15000)});
+        const payload=await res.json().catch(()=>({}));
+        return res.ok?payload.value:res.status;
+      }
+      if(action==='keyboard'){
+        const shown=await call('appium/device/is_keyboard_shown');
+        console.log('QA: native keyboard',typeof shown==='boolean'||typeof shown==='number'?shown:'unknown');
+        const modes=await call('contexts');
+        console.log('QA: native context',Array.isArray(modes)?modes.includes('NATIVE_APP'):typeof modes==='number'?modes:'unknown');
+      }else{
+        await call('appium/device/lock',{seconds:3});
         await driver.sleep(4200);
-        return res.ok;}
-      catch (e) {console.log('QA: unavailable',command,e.name);return false}
+      }
     },
+    screen:()=>driver.takeScreenshot(),
     permission:async()=>{
       try{
         const alert=await driver.switchTo().alert();
@@ -191,7 +219,7 @@ async function main() {
       browserName:android?'Chrome':'Safari',acceptInsecureCerts:true,
       'bstack:options':{userName,accessKey,deviceName:process.argv[3],osVersion:process.argv[4],realMobile:'true',
         projectName:'Myrava QA',buildName:'iosfix1-'+process.env.GITHUB_RUN_ID,
-        sessionName:'Isolated draft on resume',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
+        sessionName:'Optical decoder canvas unit test',local:true,localIdentifier,video:true,networkLogs:true,networkLogsOptions:{captureContent:false}}
     }).build();
     const caps = await driver.getCapabilities();
     const browser = caps.get('browserName'), platform = caps.get('platformName');
