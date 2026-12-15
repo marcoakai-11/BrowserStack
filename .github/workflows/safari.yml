@@ -1,0 +1,47 @@
+name: Safari iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'ios/run-*']
+permissions:
+  contents: read
+concurrency:
+  group: single-iphone
+  cancel-in-progress: false
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.verify.outputs.ready }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile safari.py
+      - id: verify
+        env:
+          BS_USER: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+        run: |
+          if [[ -n "$BS_USER" && -n "$BS_KEY" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Missing BrowserStack Actions secrets. No device started."
+            echo "Only setup checked. No Safari session." >> "$GITHUB_STEP_SUMMARY"
+          fi
+  iphone:
+    needs: setup
+    if: needs.setup.outputs.ready == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/ios/run-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Public Safari navigation on iPhone 14
+        run: python3 safari.py
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
